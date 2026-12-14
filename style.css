@@ -48,3 +48,9 @@ button:active{transform:scale(.98)}
 input{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;width:100%;min-height:52px}
 table{width:100%;border-collapse:collapse;font-size:16px}td,th{text-align:left;padding:8px 4px;border-top:1px solid var(--line)}th{color:var(--mut);font-weight:600;border-top:0}
 svg text{fill:var(--mut);font-size:12px}
+.pic{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:3/2;margin:10px 0 6px}
+.pic img{width:100%;height:100%;object-fit:contain;display:block}
+.pic img.b{position:absolute;inset:0;animation:flip 2.4s steps(1) infinite}
+@keyframes flip{0%,49%{opacity:0}50%,100%{opacity:1}}
+.th{width:64px;height:48px;object-fit:cover;border-radius:8px;background:#000;flex:none;display:block}
+.pacer{text-align:center;padding:10px 0 16px}.pacer .cnt{font-size:110px;font-weight:900;line-height:1.05;font-variant-numeric:tabular-nums;color:var(--acc)}

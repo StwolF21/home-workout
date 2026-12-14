@@ -42,24 +42,39 @@
   // ---------- sound, vibration, screen on ----------
   let actx = null, wake = null;
   function primeAudio() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { /* no sound */ } }
-  function beep(times, freq) {
-    if (navigator.vibrate) navigator.vibrate(times > 1 ? [300, 150, 300] : 200);
+  function tone(times, freq, len, gap, vol, type) {
     if (!actx) return;
     for (let i = 0; i < times; i++) {
       const o = actx.createOscillator(), g = actx.createGain();
-      o.frequency.value = freq || 880; o.connect(g); g.connect(actx.destination);
-      const t = actx.currentTime + i * 0.3;
-      g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-      o.start(t); o.stop(t + 0.26);
+      o.type = type || 'sine'; o.frequency.value = freq; o.connect(g); g.connect(actx.destination);
+      const t = actx.currentTime + i * (len + gap);
+      g.gain.setValueAtTime(vol, t); g.gain.setValueAtTime(vol, t + len - 0.03); g.gain.linearRampToValueAtTime(0.0001, t + len);
+      o.start(t); o.stop(t + len + 0.01);
     }
+  }
+  function beep(times, freq) {
+    if (navigator.vibrate) navigator.vibrate(times > 1 ? [300, 150, 300] : 150);
+    tone(times, freq || 880, 0.22, 0.08, 0.5);
+  }
+  // Loud alarm: rest is over.
+  function alarm() {
+    if (navigator.vibrate) navigator.vibrate([600, 200, 600, 200, 600]);
+    tone(3, 1040, 0.5, 0.2, 0.9, 'square');
+    if (document.hidden && window.Notification && Notification.permission === 'granted' && navigator.serviceWorker) {
+      navigator.serviceWorker.ready.then((r) => r.showNotification('Rest is over', { body: 'Do your next set.', tag: 'rest', vibrate: [600, 200, 600] })).catch(() => {});
+    }
+  }
+  function say(n) {
+    if (S.settings.voice === false || !window.speechSynthesis) return;
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(String(n)); u.rate = 1.2; u.volume = 1; speechSynthesis.speak(u); } catch (e) { /* no voice */ }
   }
   async function keepAwake() { try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* fine */ } }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && (view === 'workout' || view === 'hiitrun')) keepAwake(); });
 
   // ---------- rest timer ----------
-  let restInt = null, restBeeped = false;
+  let restInt = null, restBeeped = false, restTick = 0;
   function startRest(sec, label) {
-    S.draft.restEnd = Date.now() + sec * 1000; S.draft.restLabel = label; restBeeped = false; save(); tickRest();
+    S.draft.restEnd = Date.now() + sec * 1000; S.draft.restLabel = label; restBeeped = false; restTick = 0; save(); tickRest();
   }
   function stopRest() { if (S.draft) { S.draft.restEnd = null; save(); } restEl.hidden = true; }
   function tickRest() {
@@ -68,17 +83,19 @@
     const left = (d.restEnd - Date.now()) / 1000;
     restEl.hidden = false;
     if (left > 0) {
+      const sec = Math.ceil(left);
+      if (sec <= 3 && sec !== restTick) { restTick = sec; tone(1, 660, 0.12, 0, 0.5); } // 3, 2, 1
       restEl.className = '';
       restEl.innerHTML = '<div class="row"><div class="grow"><div class="small">Rest. ' + esc(d.restLabel || '') + '</div><div class="time">' + mmss(left) +
         '</div></div><button class="sm" data-act="rest+">+30 s</button><button class="sm" data-act="restskip">Skip</button></div>';
     } else {
-      if (!restBeeped) { restBeeped = true; beep(2); }
+      if (!restBeeped) { restBeeped = true; alarm(); }
       restEl.className = 'go';
       restEl.innerHTML = '<div class="row"><div class="grow"><div class="time">Go!</div><div class="small">Rest is over. Do your next set.</div></div><button class="sm" data-act="restskip">OK</button></div>';
       if (left < -120) stopRest();
     }
   }
-  restInt = setInterval(() => { tickRest(); if (view === 'hiitrun') tickHiit(); }, 250);
+  restInt = setInterval(() => { tickRest(); tickPacer(); if (view === 'hiitrun') tickHiit(); }, 200);
 
   // ---------- nav ----------
   function renderNav() {
@@ -86,6 +103,56 @@
     nav.hidden = hide; nav.style.display = hide ? 'none' : 'flex';
     const tabs = [['home', 'Today'], ['history', 'History'], ['hiit', 'Bike'], ['more', 'More']];
     nav.innerHTML = tabs.map((t) => '<button data-go="' + t[0] + '" class="' + (view === t[0] || (t[0] === 'history' && view === 'exercise') ? 'on' : '') + '">' + t[1] + '</button>').join('');
+  }
+
+  // ---------- pictures ----------
+  function picHtml(ex) {
+    let h = '';
+    if (ex.pic) h += '<div class="pic"><img src="img/' + ex.pic + '_0.jpg" alt="' + esc(ex.name) + ', start position"><img class="b" src="img/' + ex.pic + '_1.jpg" alt="' + esc(ex.name) + ', end position"></div>';
+    if (ex.picNote) h += '<p class="small mut">' + esc(ex.picNote) + '</p>';
+    return h;
+  }
+  const thumb = (ex) => (ex.pic ? '<img class="th" loading="lazy" src="img/' + ex.pic + '_1.jpg" alt="">' : '<div class="th"></div>');
+
+  // ---------- rep timer: counts the reps out loud so you do not have to ----------
+  let pacer = null;
+  function startPacer() {
+    const d = S.draft, it = d.items[d.ei], ex = L.getEx(it.exId), ci = curSetIndex(it);
+    if (ci < 0) return;
+    stopRest();
+    pacer = { start: Date.now() + 3000, per: (S.settings.repSec || 3) * 1000, target: it.sets[ci].reps, sec: ex.unit === 'sec', last: -99, count: 0 };
+    keepAwake(); render();
+  }
+  function endPacer(n) {
+    const d = S.draft, it = d.items[d.ei], ci = curSetIndex(it);
+    pacer = null;
+    if (ci >= 0 && n > 0) { it.sets[ci].reps = n; setDone(); } else render();
+  }
+  function tickPacer() {
+    if (!pacer) return;
+    if (view !== 'workout') { pacer = null; return; }
+    const box = $('#pacer'), t = Date.now() - pacer.start;
+    let big, top, sub;
+    if (t < 0) {
+      const n = Math.ceil(-t / 1000);
+      if (n !== pacer.last) { pacer.last = n; tone(1, 520, 0.12, 0, 0.5); }
+      top = 'Get ready'; big = n; sub = 'Starts after the countdown';
+    } else if (pacer.sec) {
+      const left = pacer.target - t / 1000, n = Math.ceil(left);
+      pacer.count = Math.floor(t / 1000);
+      if (left <= 0) { alarm(); return endPacer(pacer.target); }
+      if (n !== pacer.last) { pacer.last = n; if (n <= 3) tone(1, 660, 0.12, 0, 0.5); }
+      top = 'Hold'; big = n; sub = 'seconds left';
+    } else {
+      const n = Math.floor(t / pacer.per) + 1;
+      if (n !== pacer.last) {
+        pacer.last = n; pacer.count = n; say(n);
+        if (n === pacer.target) { tone(2, 1040, 0.15, 0.08, 0.6); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); }
+        else { tone(1, 700, 0.1, 0, 0.5); if (navigator.vibrate) navigator.vibrate(80); }
+      }
+      top = 'Rep'; big = n; sub = n < pacer.target ? 'Target: ' + pacer.target : n === pacer.target ? 'Target reached! Stop, or keep going.' : 'Bonus reps. Nice.';
+    }
+    if (box) box.innerHTML = '<div class="mut">' + top + '</div><div class="cnt">' + big + '</div><div>' + sub + '</div>';
   }
 
   // ---------- HOME ----------
@@ -140,7 +207,7 @@
     if (d.layoff === 2) h += '<div class="note">Everything is 15 to 20% lighter and only 2 sets. Ease back in.</div>';
     h += '<div class="card">' + d.items.map((it, i) => {
       const ex = L.getEx(it.exId);
-      return '<div class="item"><div class="t">' + (i + 1) + '. ' + esc(ex.name) + '</div><div class="mut small">' + itemLine(it) + '</div>' +
+      return '<div class="item"><div class="row">' + thumb(ex) + '<div class="grow"><div class="t">' + (i + 1) + '. ' + esc(ex.name) + '</div><div class="mut small">' + itemLine(it) + '</div></div></div>' +
         '<div class="row" style="margin-top:8px"><button class="sm" data-act="swap" data-i="' + i + '">Swap</button>' +
         '<button class="sm ghost danger" data-act="remove" data-i="' + i + '">Remove</button></div></div>';
     }).join('') + '<div class="item"><button class="wide" data-act="add">+ Add an exercise</button></div></div>';
@@ -153,8 +220,8 @@
   function openSheet(html) { sheet.innerHTML = '<div class="in">' + html + '<p><button class="wide ghost" data-act="closesheet">Close</button></p></div>'; sheet.hidden = false; }
   function closeSheet() { sheet.hidden = true; sheet.innerHTML = ''; }
   function pickerList(list, act, i) {
-    return list.map((e) => '<div class="item"><button class="wide" style="text-align:left" data-act="' + act + '" data-i="' + i + '" data-id="' + e.id + '">' +
-      esc(e.name) + '<br><span class="small mut">' + gname(e.g) + ' · ' + esc(e.where) + '</span></button></div>').join('') || '<p class="mut">Nothing else to pick here.</p>';
+    return list.map((e) => '<div class="item"><button class="wide" style="text-align:left" data-act="' + act + '" data-i="' + i + '" data-id="' + e.id + '"><span class="row">' + thumb(e) + '<span class="grow">' +
+      esc(e.name) + '<br><span class="small mut">' + gname(e.g) + ' · ' + esc(e.where) + '</span></span></span></button></div>').join('') || '<p class="mut">Nothing else to pick here.</p>';
   }
   function openSwap(i) {
     const used = S.draft.items.map((x) => x.exId);
@@ -180,7 +247,7 @@
     const it = d.items[d.ei], ex = L.getEx(it.exId), ci = curSetIndex(it);
     let h = '<div class="row"><div class="grow mut small">' + gname(d.group) + ' day · exercise ' + (d.ei + 1) + ' of ' + d.items.length + '</div>' +
       '<button class="sm" data-act="list">List</button></div><div class="bar"><i style="width:' + Math.round(100 * done / Math.max(1, total)) + '%"></i></div>';
-    h += '<h1>' + esc(ex.name) + '</h1><p class="mut">' + esc(ex.where) + '</p>' +
+    h += '<h1>' + esc(ex.name) + '</h1><p class="mut">' + esc(ex.where) + '</p>' + picHtml(ex) +
       '<p>Aim for <b>' + it.range[0] + ' to ' + it.range[1] + ' ' + unitWord(ex) + '</b>. Stop when 1 or 2 good reps are left.</p>';
     if (ex.uni) h += '<p class="small mut">One side, then the other. Log the weight for one hand and the reps for one side.</p>';
     if (it.note) h += '<div class="note">' + esc(it.note) + '</div>';
@@ -188,6 +255,10 @@
     it.sets.forEach((s, i) => {
       if (i === ci) {
         h += '<div class="card" style="border-color:var(--acc)"><div class="row"><div class="set cur grow" style="margin:0;border:0;padding:0;background:transparent"><div class="n">' + (i + 1) + '</div><b>Set ' + (i + 1) + ' of ' + it.sets.length + '</b></div></div>';
+        if (pacer) {
+          h += '<div id="pacer" class="pacer"></div><button class="pri" data-act="pacerstop">Stop. Set done ✓</button><p><button class="wide ghost" data-act="pacercancel">Cancel timer</button></p></div>';
+          return;
+        }
         if (ex.type === 'band') h += '<p class="mut">Use your band. Just count the reps.</p>';
         else if (ex.type === 'bw') h += '';
         else {
@@ -197,7 +268,8 @@
         }
         h += '<div class="lab">' + (ex.unit === 'sec' ? 'Seconds' : 'Reps') + (ex.uni ? ' each side' : '') + ' you did</div><div class="stepper"><button data-act="r" data-v="' + (ex.unit === 'sec' ? -5 : -1) + '">−</button><div class="v">' + s.reps +
           '</div><button data-act="r" data-v="' + (ex.unit === 'sec' ? 5 : 1) + '">+</button></div>' +
-          '<button class="pri" data-act="setdone">Set done ✓</button></div>';
+          '<button class="pri" data-act="setdone">Set done ✓</button>' +
+          '<p><button class="wide" data-act="pacer">' + (ex.unit === 'sec' ? '⏱ Time this hold for me' : '⏱ Count my reps for me') + '</button></p></div>';
       } else {
         h += '<div class="set ' + (s.done ? 'done' : '') + '" data-act="' + (s.done ? 'undo' : '') + '" data-i="' + i + '"><div class="n">' + (s.done ? '✓' : i + 1) + '</div><div class="grow">' + setText(ex, s) + '</div>' +
           (s.done ? '<span class="small mut">tap to fix</span>' : '') + '</div>';
@@ -364,6 +436,10 @@
       '<input type="file" id="file" accept="application/json,.json" hidden></div>' +
       '<div class="card"><h2 style="margin-top:0">Dumbbell jump</h2><p class="mut">How much the app adds per hand when you earn a heavier dumbbell.</p><div class="row">' +
       [0.5, 1, 2].map((v) => '<button class="chip grow ' + (S.settings.dbStep === v ? 'on' : '') + '" data-act="dbstep" data-v="' + v + '">' + v + ' kg</button>').join('') + '</div></div>' +
+      '<div class="card"><h2 style="margin-top:0">Rep timer speed</h2><p class="mut">Seconds for one rep when the app counts for you. Slower is harder.</p><div class="row">' +
+      [2, 3, 4, 5].map((v) => '<button class="chip grow ' + ((S.settings.repSec || 3) === v ? 'on' : '') + '" data-act="repsec" data-v="' + v + '">' + v + ' s</button>').join('') + '</div>' +
+      '<p class="mut" style="margin-top:14px">Say the rep number out loud?</p><div class="row">' +
+      [[1, 'Voice on'], [0, 'Voice off']].map((o) => '<button class="chip grow ' + ((S.settings.voice !== false) === (o[0] === 1) ? 'on' : '') + '" data-act="voice" data-v="' + o[0] + '">' + o[1] + '</button>').join('') + '</div></div>' +
       '<div class="card"><h2 style="margin-top:0">Put it on your home screen</h2><p class="mut">In Chrome, tap the ⋮ menu, then "Add to Home screen" or "Install app". It then works without internet.</p></div>' +
       '<div class="card"><button class="wide ghost danger" data-act="wipe">' + (wipeArm ? 'Tap again to erase everything' : 'Erase all data') + '</button></div>';
   }
@@ -392,7 +468,7 @@
     const views = { home: vHome, preview: vPreview, workout: vWorkout, done: vDone, history: vHistory, exercise: vExercise, hiit: vHiit, hiitrun: vHiitRun, more: vMore,
       hiitdone: () => '<h1>Bike done ✓</h1><div class="card"><p>HIIT is logged. Drink some water.</p></div><button class="pri" data-go="home">Done</button>' };
     app.innerHTML = (views[view] || vHome)();
-    renderNav(); tickRest(); if (view === 'hiitrun') tickHiit();
+    renderNav(); tickRest(); tickPacer(); if (view === 'hiitrun') tickHiit();
   }
 
   document.addEventListener('change', (e) => { if (e.target.id === 'file' && e.target.files[0]) doImport(e.target.files[0]); });
@@ -427,7 +503,9 @@
       case 'closesheet': closeSheet(); break;
       case 'begin':
         if (!d.items.length) break;
-        d.started = true; d.startedAt = Date.now(); d.ei = 0; save(); keepAwake(); go('workout'); break;
+        d.started = true; d.startedAt = Date.now(); d.ei = 0; save(); keepAwake();
+        try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e2) { /* fine */ }
+        go('workout'); break;
       case 'resume': keepAwake(); go('workout'); break;
       case 'discard': S.draft = null; save(); stopRest(); render(); break;
       case 'w': {
@@ -440,11 +518,16 @@
       }
       case 'r': if (ci >= 0) { it.sets[ci].reps = Math.max(0, it.sets[ci].reps + v); save(); render(); } break;
       case 'setdone': setDone(); break;
+      case 'pacer': startPacer(); break;
+      case 'pacerstop': endPacer(pacer ? pacer.count : 0); break;
+      case 'pacercancel': pacer = null; render(); break;
+      case 'repsec': S.settings.repSec = v; save(); render(); break;
+      case 'voice': S.settings.voice = v === 1; save(); render(); break;
       case 'undo': it.sets[i].done = false; save(); render(); break;
       case 'addset': { const l = it.sets[it.sets.length - 1] || { w: 0, reps: it.range[0] }; it.sets.push({ w: l.w, pin: l.pin, reps: l.reps, done: false }); save(); render(); break; }
-      case 'skipex': case 'nextex': { const nx = nextOpenItem(d.ei + 1); if (nx >= 0 && nx !== d.ei) { d.ei = nx; save(); go('workout'); } else if (act === 'skipex') { openSheet('<h2>This is the last one</h2><p class="mut">Do it, or finish the workout.</p><button class="pri" data-act="finish">Finish workout</button>'); } break; }
+      case 'skipex': case 'nextex': { pacer = null; const nx = nextOpenItem(d.ei + 1); if (nx >= 0 && nx !== d.ei) { d.ei = nx; save(); go('workout'); } else if (act === 'skipex') { openSheet('<h2>This is the last one</h2><p class="mut">Do it, or finish the workout.</p><button class="pri" data-act="finish">Finish workout</button>'); } break; }
       case 'list': openList(); break;
-      case 'jump': d.ei = i; save(); closeSheet(); go('workout'); break;
+      case 'jump': pacer = null; d.ei = i; save(); closeSheet(); go('workout'); break;
       case 'finishask': openSheet('<h2>Finish now?</h2><p class="mut">Only the sets you marked done are saved.</p><button class="pri" data-act="finish">Yes, finish and save</button>'); break;
       case 'finish': closeSheet(); finish(); break;
       case 'rest+': d.restEnd += 30000; save(); tickRest(); break;

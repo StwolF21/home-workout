@@ -9,3 +9,5 @@ Installable web app. No login. Data stays on the phone, with backup export and i
 - `node test/logic.test.js`: runs the logic tests
 
 No build step. Serve the folder as static files.
+
+Exercise pictures in `img/` are from [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (public domain).

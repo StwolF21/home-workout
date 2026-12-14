@@ -55,6 +55,14 @@
   ];
 
   // Slot order for each day. Each slot picks the option used longest ago.
+  // Pictures: img/<id>_0.jpg (start) and img/<id>_1.jpg (end). Public domain, from free-exercise-db.
+  const PIC_NOTES = {"sb_incline": "Similar machine. On yours, use the upper handles.", "sb_flat": "Similar machine. On yours, use the lower handles.", "wrist_lateral": "Same move, with the sand weights on your wrists.", "band_side_press": "Similar move. Use your band instead of the cable.", "hip_abd": "Same move, with the low cable strapped to your ankle.", "sl_calf": "Do it on one leg, on your step, dumbbell in one hand.", "lat_pulldown": "Sit at your high pulley and pull the bar to your chest.", "russian_twist": "Hold one dumbbell instead of the plate.", "band_add": "Band around the ankle. Pull the leg in across your body."};
+  const PIC_ALIAS = { cable_lateral: 'wrist_lateral' }; // reuse a picture
+  const NO_PIC = ['y_raise'];
+  EXERCISES.forEach((e) => { e.pic = NO_PIC.includes(e.id) ? null : PIC_ALIAS[e.id] || e.id; e.picNote = PIC_NOTES[e.id] || ''; });
+  byPicFix();
+  function byPicFix() { const c = EXERCISES.find((e) => e.id === 'cable_lateral'); c.picNote = 'Same move, one arm at a time, holding the low cable.'; const y = EXERCISES.find((e) => e.id === 'y_raise'); y.picNote = 'No picture yet. Lie chest-down on the incline bench. Lift both arms up and out into a Y shape.'; }
+
   const TEMPLATES = {
     push: ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'],
     back: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'],

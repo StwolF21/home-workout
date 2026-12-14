@@ -108,7 +108,7 @@
     if (!last) {
       load = seedLoad(ex);
       if (ex.type === 'db' && load.w >= DB_CAP) hi = 20;
-      reps = Math.min(hi, lo + 2);
+      reps = hi - lo >= 4 ? lo + 2 : lo; // start low in narrow ranges (abs block: 12, 10, 8)
       if (ex.guess) note = 'First time: this weight is my guess. Change it so the last 2 reps feel hard.';
     } else {
       const top = last.sets.reduce((a, b) => (b.w > a.w ? b : a), last.sets[0]);
