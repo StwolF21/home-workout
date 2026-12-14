@@ -68,3 +68,14 @@ assert.strictEqual(L.hiitAdvice(st([sess('legs', 2, []), sess('push', 1, [])], {
 const plan = L.hiitPlan(4);
 assert.strictEqual(plan.length, 10); assert.strictEqual(plan[plan.length - 1].sec, 300);
 console.log('all logic tests passed');
+// a new person starts light, still only on loads that exist
+{
+  const ns = { sessions: [], seedLast: {}, settings: { dbStep: 1 }, profile: { name: 'A', owner: false, factor: 0.35 } };
+  ['push', 'back', 'legs'].forEach((g) => L.buildSession(g, ns, 0).items.forEach((i) => {
+    const e = L.getEx(i.exId), own = L.suggest(e, st(), 0).sets[0].w, w = i.sets[0].w;
+    assert.ok(w <= own, e.id); if (e.type === 'stack') assert.ok(L.PINS.includes(w)); if (e.type === 'bb') assert.ok(w >= 4.5); if (own > 9.2 && e.type !== 'wrist') assert.ok(w < own, e.id);
+  }));
+  assert.strictEqual(L.suggest(L.getEx('lat_pulldown'), ns, 0).sets[0].pin, 2);
+  assert.strictEqual(L.suggest(L.getEx('db_squat'), ns, 0).sets[0].w, 6);
+  console.log('new person tests passed');
+}

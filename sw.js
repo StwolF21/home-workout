@@ -1,6 +1,6 @@
 // Offline support. Serves from cache first, then refreshes the cache in the background.
 importScripts('data.js');
-const CACHE = 'hw-v2';
+const CACHE = 'hw-v3';
 const FILES = ['./', 'index.html', 'style.css', 'data.js', 'logic.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 // Pictures are saved for offline use too. If one fails, the app still installs.
 const PICS = [];

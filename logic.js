@@ -91,9 +91,22 @@
     return { w: Math.max(0, w) };
   }
 
-  function seedLoad(ex) {
-    if (ex.type === 'stack') return { pin: ex.seed, w: pinKg(ex.seed) };
-    return { w: ex.seed || 0 };
+  // The owner starts from his own working weights. Anyone else starts light.
+  const isLight = (state) => !!(state.profile && !state.profile.owner);
+  function seedLoad(ex, state) {
+    if (!isLight(state)) {
+      if (ex.type === 'stack') return { pin: ex.seed, w: pinKg(ex.seed) };
+      return { w: ex.seed || 0 };
+    }
+    const f = state.profile.factor || 0.35;
+    if (ex.type === 'stack') return snapDown(ex, pinKg(ex.seed) * f);
+    if (ex.type === 'wrist') return { w: 3 };
+    if (!ex.seed) return { w: 0 };
+    let w = Math.floor(ex.seed * f * 2) / 2;
+    if (ex.type === 'db') w = Math.max(2, w);
+    if (ex.type === 'bb') w = Math.max(4.5, w);   // empty straight bar
+    if (ex.type === 'ez') w = Math.max(6.5, w);   // empty EZ bar
+    return { w };
   }
 
   // ---- progression ----
@@ -106,10 +119,11 @@
     const weighted = ['stack', 'db', 'bb', 'ez', 'wrist'].includes(ex.type);
 
     if (!last) {
-      load = seedLoad(ex);
+      load = seedLoad(ex, state);
       if (ex.type === 'db' && load.w >= DB_CAP) hi = 20;
       reps = hi - lo >= 4 ? lo + 2 : lo; // start low in narrow ranges (abs block: 12, 10, 8)
-      if (ex.guess) note = 'First time: this weight is my guess. Change it so the last 2 reps feel hard.';
+      if (isLight(state) && ex.type !== 'bw' && ex.type !== 'band') note = 'First time: this is a light start. Change the weight until the last 2 reps feel hard.';
+      else if (ex.guess) note = 'First time: this weight is my guess. Change it so the last 2 reps feel hard.';
     } else {
       const top = last.sets.reduce((a, b) => (b.w > a.w ? b : a), last.sets[0]);
       const atTop = last.sets.filter((s) => s.w === top.w);

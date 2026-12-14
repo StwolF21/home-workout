@@ -17,8 +17,11 @@
     };
   }
   function load() {
-    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) return s; } catch (e) { /* start fresh */ }
-    return fresh();
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      if (s && s.v === 1) { if (!s.profile) s.profile = { name: 'Anthony', owner: true }; return s; } // data from before profiles existed
+    } catch (e) { /* start fresh */ }
+    return fresh(); // no profile yet: the welcome screen asks who this is
   }
   let S = load();
   const save = () => localStorage.setItem(KEY, JSON.stringify(S));
@@ -26,6 +29,23 @@
 
   // ---------- small helpers ----------
   let view = 'home', arg = null, hist = 'sessions';
+
+  // ---------- install button (Chrome on Android offers this event) ----------
+  let installEvt = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (view === 'home' || view === 'welcome' || view === 'more') render(); });
+  window.addEventListener('appinstalled', () => { installEvt = null; render(); });
+  const installCard = () => (installEvt ? '<div class="card"><p><b>Put this app on your home screen</b></p><button class="pri" data-act="install">Install app</button></div>' : '');
+
+  // ---------- WELCOME: who is using this phone? ----------
+  function vWelcome() {
+    return '<h1>Welcome</h1><p class="mut">This phone keeps its own workouts. Nobody else can see them.</p>' + installCard() +
+      '<div class="card"><div class="lab" style="margin-top:0">Your name</div><input id="pname" placeholder="Type your name" maxlength="20" autocomplete="off">' +
+      '<p style="margin-top:14px">Pick one:</p>' +
+      '<p><button class="pri" data-act="newperson" data-v="0.35">I am new to lifting</button></p>' +
+      '<p><button class="wide" data-act="newperson" data-v="0.55">I have lifted before</button></p>' +
+      '<p class="small mut">Both start with light weights. You change them as you go, and the app remembers yours.</p></div>' +
+      '<p><button class="wide ghost" data-act="owner">I am Anthony. Use my weights.</button></p>';
+  }
   const go = (v, a) => { view = v; arg = a === undefined ? null : a; render(); window.scrollTo(0, 0); };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const gname = (g) => D.GROUP_NAMES[g];
@@ -99,7 +119,7 @@
 
   // ---------- nav ----------
   function renderNav() {
-    const hide = view === 'workout' || view === 'preview' || view === 'hiitrun';
+    const hide = view === 'workout' || view === 'preview' || view === 'hiitrun' || view === 'welcome';
     nav.hidden = hide; nav.style.display = hide ? 'none' : 'flex';
     const tabs = [['home', 'Today'], ['history', 'History'], ['hiit', 'Bike'], ['more', 'More']];
     nav.innerHTML = tabs.map((t) => '<button data-go="' + t[0] + '" class="' + (view === t[0] || (t[0] === 'history' && view === 'exercise') ? 'on' : '') + '">' + t[1] + '</button>').join('');
@@ -158,7 +178,7 @@
   // ---------- HOME ----------
   function vHome() {
     const d = S.draft;
-    let h = '<h1>Today</h1>';
+    let h = '<h1>Hi ' + esc(S.profile.name) + '</h1>' + installCard();
     if (d && d.started) {
       h += '<div class="card"><p class="mut">Workout in progress</p><div class="big">' + gname(d.group) + ' + Abs</div>' +
         '<p><button class="pri" data-act="resume">Continue workout</button></p>' +
@@ -430,7 +450,7 @@
 
   // ---------- MORE ----------
   function vMore() {
-    return '<h1>More</h1><div class="card"><h2 style="margin-top:0">Backup</h2><p class="mut">Your data lives only on this phone. Save a backup file now and then.</p>' +
+    return '<h1>More</h1>' + installCard() + '<div class="card"><h2 style="margin-top:0">Backup</h2><p class="mut">Your data lives only on this phone. Save a backup file now and then.</p>' +
       '<p class="small mut">Last backup: ' + (S.lastBackup ? fmtDate(S.lastBackup) : 'never') + '</p>' +
       '<p><button class="wide" data-act="export">Save backup file</button></p><p><button class="wide ghost" data-act="import">Load a backup file</button></p>' +
       '<input type="file" id="file" accept="application/json,.json" hidden></div>' +
@@ -440,8 +460,9 @@
       [2, 3, 4, 5].map((v) => '<button class="chip grow ' + ((S.settings.repSec || 3) === v ? 'on' : '') + '" data-act="repsec" data-v="' + v + '">' + v + ' s</button>').join('') + '</div>' +
       '<p class="mut" style="margin-top:14px">Say the rep number out loud?</p><div class="row">' +
       [[1, 'Voice on'], [0, 'Voice off']].map((o) => '<button class="chip grow ' + ((S.settings.voice !== false) === (o[0] === 1) ? 'on' : '') + '" data-act="voice" data-v="' + o[0] + '">' + o[1] + '</button>').join('') + '</div></div>' +
-      '<div class="card"><h2 style="margin-top:0">Put it on your home screen</h2><p class="mut">In Chrome, tap the ⋮ menu, then "Add to Home screen" or "Install app". It then works without internet.</p></div>' +
-      '<div class="card"><button class="wide ghost danger" data-act="wipe">' + (wipeArm ? 'Tap again to erase everything' : 'Erase all data') + '</button></div>';
+      '<div class="card"><h2 style="margin-top:0">Put it on your home screen</h2><p class="mut">If you see a green Install app button, tap it. If not: in Chrome, tap the ⋮ menu, then "Add to Home screen". It then works without internet.</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">Who uses this phone</h2><p class="mut">Now: ' + esc(S.profile.name) + '. Starting over for a different person erases the workouts on this phone.</p>' +
+      '<button class="wide ghost danger" data-act="wipe">' + (wipeArm ? 'Tap again to erase everything' : 'Erase and start over for a new person') + '</button></div>';
   }
   let wipeArm = false;
   function doExport() {
@@ -457,6 +478,7 @@
       try {
         const s = JSON.parse(fr.result);
         if (!s || s.v !== 1 || !Array.isArray(s.sessions)) throw new Error('bad');
+        if (!s.profile) s.profile = { name: 'Anthony', owner: true };
         S = s; save(); go('home');
       } catch (e) { openSheet('<h2>That file did not work</h2><p class="mut">Pick a file named workout-backup-….json that this app made.</p>'); }
     };
@@ -465,7 +487,8 @@
 
   // ---------- render + events ----------
   function render() {
-    const views = { home: vHome, preview: vPreview, workout: vWorkout, done: vDone, history: vHistory, exercise: vExercise, hiit: vHiit, hiitrun: vHiitRun, more: vMore,
+    if (!S.profile) view = 'welcome';
+    const views = { welcome: vWelcome, home: vHome, preview: vPreview, workout: vWorkout, done: vDone, history: vHistory, exercise: vExercise, hiit: vHiit, hiitrun: vHiitRun, more: vMore,
       hiitdone: () => '<h1>Bike done ✓</h1><div class="card"><p>HIIT is logged. Drink some water.</p></div><button class="pri" data-go="home">Done</button>' };
     app.innerHTML = (views[view] || vHome)();
     renderNav(); tickRest(); tickPacer(); if (view === 'hiitrun') tickHiit();
@@ -481,6 +504,13 @@
     const it = d && d.items[d.ei], ex = it && L.getEx(it.exId), ci = it ? curSetIndex(it) : -1;
     switch (act) {
       case 'plan': planGroup(t.dataset.g); break;
+      case 'install': if (installEvt) { installEvt.prompt(); installEvt = null; } break;
+      case 'newperson': {
+        const nm = ($('#pname').value || '').trim();
+        if (!nm) { $('#pname').focus(); $('#pname').placeholder = 'Please type your name first'; break; }
+        S.profile = { name: nm, owner: false, factor: v }; S.seedLast = {}; save(); go('home'); break;
+      }
+      case 'owner': S.profile = { name: 'Anthony', owner: true }; save(); go('home'); break;
       case 'cancelplan': S.draft = null; save(); go('home'); break;
       case 'layoff': rebuildLayoff(i); break;
       case 'remove': d.items.splice(i, 1); save(); render(); break;
